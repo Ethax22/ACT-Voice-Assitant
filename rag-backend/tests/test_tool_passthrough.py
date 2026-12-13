@@ -58,6 +58,9 @@ class FakeSarvam:
 
 @pytest.fixture
 def backend(monkeypatch):
+    import records_lookup
+
+    monkeypatch.setattr(records_lookup, "ERP_URL", "")  # the website records tool is off here, whatever the local .env says
     seen = {"build": [], "saved": []}
 
     async def fake_build(messages, voice=False, session_id=None, phone=False, caller=None):
@@ -198,8 +201,9 @@ def test_phone_block_fits_who_is_calling():
     student = main._phone_block({"role": "student", "name": "Abinaya"})
     assert "get_student_report" in student and "first name Abinaya" in student and "transfer_call" in student
     assert "get_class_summary" in main._phone_block({"role": "faculty", "name": ""})
+    # Since 2026-10-23 a number that is not on file gets the same register-number + date-of-birth steps.
     unknown = main._phone_block({"role": "", "name": ""})
-    assert "not a registered student" in unknown and "get_student_report" not in unknown
+    assert "not on file" in unknown and "get_student_report" in unknown and "get_class_summary" not in unknown
 
 
 def test_forced_tool_choice_for_the_three_turns_that_can_only_be_one_thing():
@@ -213,7 +217,9 @@ def test_forced_tool_choice_for_the_three_turns_that_can_only_be_one_thing():
                {"role": "assistant", "content": "And the student's date of birth?"},
                {"role": "user", "content": "twelfth April two thousand five"}]
     assert choice(ask_dob, "student") == "get_student_report"
-    assert choice(ask_dob, "faculty") is None and choice(ask_dob, None) is None
+    assert choice(ask_dob, "faculty") is None
+    # No known role (an unrecognised phone number, or the website, which has no caller ID) is treated like a student.
+    assert choice(ask_dob, None) == "get_student_report" and choice(ask_dob, "unknown") == "get_student_report"
     assert choice([{"role": "user", "content": "I want to talk to someone in admissions"}]) == "transfer_call"
     offered = [{"role": "assistant", "content": "Would you like me to transfer you to admissions?"},
                {"role": "user", "content": "yes please"}]

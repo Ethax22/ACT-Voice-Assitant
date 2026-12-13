@@ -34,7 +34,7 @@ These weren't in the original Implementation Plan but are confirmed in-scope for
 
 ## Related product — not built in this repo
 
-There's a separate "Calling Agent" product (a bilingual inbound/outbound phone agent on ACT's existing number, via Exotel) planned alongside this voice assistant. It lives in **its own codebase**, not here. The only link between the two: once `rag-backend` is deployed at a stable URL (Implementation Plan phase 12), the Calling Agent's codebase will call that same URL, so both products stay on one shared brain. Don't add Calling Agent code, telephony integrations, or ERP-caller-lookup logic to this repo.
+There's a separate "Calling Agent" product (a bilingual inbound/outbound phone agent on ACT's existing number, via Exotel) planned alongside this voice assistant. It lives in **its own codebase**, not here. The only link between the two: once `rag-backend` is deployed at a stable URL (Implementation Plan phase 12), the Calling Agent's codebase will call that same URL, so both products stay on one shared brain. Don't add Calling Agent code, telephony integrations, or ERP-caller-lookup logic to this repo. **One exception, decided 2026-12-13 by Prakash:** the website bot (typed chat and website voice) also answers marks and attendance questions, like the phone agent: it asks for the student's register number and date of birth and calls the Calling Agent's `erp-lookup` service (`rag-backend/records_lookup.py`, on only when `ERP_URL` and `ERP_API_KEY` are set). The student data itself and the phone agent stay in the Calling Agent repo.
 
 ## Repo structure
 

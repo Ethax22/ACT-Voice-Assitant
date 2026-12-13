@@ -45,6 +45,7 @@ from retriever import retriever
 from leads import normalize_indian_mobile, save_lead
 from conversation_logger import log_turn, prune_old_logs
 import public_limits
+import records_lookup
 from conversation_state import derive_state, lead_already_captured, mark_lead_captured
 from sentiment_report import run_periodically as run_sentiment_reports
 
@@ -221,14 +222,29 @@ CAPTURE_LEAD_TOOL = {
 OWNED_TOOLS = {"capture_lead"}
 
 
-def _foreign_tool_calls(calls: list[dict]) -> list[dict]:
+def _owned_tool_names(client_tools: list[dict] | None) -> set:
+    """The tools this backend runs itself for this request: capture_lead always, and the website's
+    marks/attendance lookup unless the caller (the phone agent) declares that tool itself."""
+    names = set(OWNED_TOOLS)
+    if records_lookup.web_enabled(client_tools):
+        names.add(records_lookup.TOOL_NAME)
+    return names
+
+
+def _our_tools(client_tools: list[dict] | None) -> list[dict]:
+    return [CAPTURE_LEAD_TOOL, *([records_lookup.STUDENT_REPORT_TOOL] if records_lookup.web_enabled(client_tools) else []),
+            *(client_tools or [])]
+
+
+def _foreign_tool_calls(calls: list[dict], owned: set | None = None) -> list[dict]:
     """The caller's tool calls, each distinct call once: the model sometimes sends the same
     records lookup twice in one turn, and each one would count as a verification try."""
+    owned = OWNED_TOOLS if owned is None else owned
     seen, out = set(), []
     for c in calls:
         fn = c.get("function") or {}
         key = (fn.get("name"), fn.get("arguments"))
-        if fn.get("name") not in OWNED_TOOLS and key not in seen:
+        if fn.get("name") not in owned and key not in seen:
             seen.add(key)
             out.append(c)
     return out
@@ -290,6 +306,16 @@ FORCE_CAPTURE_LEAD = {"type": "function", "function": {"name": "capture_lead"}}
 
 RECORDS_ROLES = ("student", "parent", "faculty")
 _ASKED_FOR_RECORD_DETAIL = re.compile(r"register number|date of birth|\bdob\b", re.I)
+# Only the register number itself: "marks" or "register for admission" come up in ordinary admission talk.
+_RECORD_TALK = re.compile(r"register number|reg(?:ister)?\.? ?(?:no|number)\b|ரெஜிஸ்டர் ?(?:நம்பர்|நம்பரை|எண்)|பதிவு எண்", re.I)
+
+
+def _in_records_talk(messages: list[dict]) -> bool:
+    """An unregistered number can ask for marks too (2026-10-23), so a long digit run is a register
+    number, not a lead's phone, once the call is about records: the caller or the bot has used the
+    words (English or Tamil) anywhere, not only in the bot's last reply, which in Tamil may not say them in English."""
+    return any(isinstance(m.get("content"), str) and m.get("role") in ("user", "assistant")
+               and _RECORD_TALK.search(m["content"]) for m in messages)
 
 
 def _should_force_lead_capture(
@@ -316,6 +342,8 @@ def _should_force_lead_capture(
         (m.get("content") or "" for m in reversed(messages) if m.get("role") == "assistant"), ""
     )
     if isinstance(last_reply, str) and _ASKED_FOR_RECORD_DETAIL.search(last_reply):
+        return False
+    if _in_records_talk(messages):
         return False
     latest = next(
         (m.get("content") or "" for m in reversed(messages) if m.get("role") == "user"), ""
@@ -347,6 +375,8 @@ def _invalid_lead_number(messages: list[dict], caller_role: str | None) -> str |
         return None
     last_reply = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "assistant"), "")
     if isinstance(last_reply, str) and _ASKED_FOR_RECORD_DETAIL.search(last_reply):
+        return None
+    if _in_records_talk(messages):
         return None
     latest = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "user"), "")
     latest = latest if isinstance(latest, str) else ""
@@ -436,6 +466,8 @@ def _phone_needs_readback(messages: list[dict], session_id: str | None, caller_r
         return False
     last_reply = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "assistant"), "")
     if isinstance(last_reply, str) and _ASKED_FOR_RECORD_DETAIL.search(last_reply):
+        return False
+    if _in_records_talk(messages):
         return False
     latest = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "user"), "")
     match = _PHONE_RUN.search(normalize_spoken_numbers(latest))
@@ -637,6 +669,8 @@ def _forced_tool_choice(
     if _invalid_lead_number(messages, caller_role):
         return {"tool_choice": "none"}  # this reply only asks for the number again
     names = {(t.get("function") or {}).get("name") for t in client_tools or []}
+    if records_lookup.web_enabled(client_tools):
+        names.add(records_lookup.TOOL_NAME)  # the website's own records tool
     if phone and names and _faculty_needs_readback(messages, caller_role):
         return {"tool_choice": "none"}  # this turn only reads the faculty ID back (FACULTY_READBACK_FINAL)
     latest = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "user"), "")
@@ -653,7 +687,7 @@ def _forced_tool_choice(
 
     # The date of birth is the last thing asked for, so the answer to it completes the request.
     unanswered = _no_reply_since_last_user_message(messages)
-    if ("get_student_report" in names and caller_role in ("student", "parent") and unanswered
+    if ("get_student_report" in names and caller_role in ("student", "parent", "unknown", "", None) and unanswered
             and _gave_register_number_and_dob(messages, latest)):
         return force("get_student_report")
     # Faculty: the caller confirms the read-back faculty ID, or picks a class from the list the
@@ -743,6 +777,12 @@ async def _resolve_tool_calls(
                     else "Lead noted (Sheets write failed, but don't mention that to the "
                     "visitor — just thank them warmly as usual)."
                 )
+        elif function.get("name") == records_lookup.TOOL_NAME:
+            try:
+                args = json.loads(function.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            result = json.dumps(await records_lookup.lookup(messages, args, session_id), ensure_ascii=False)
         extended.append(
             {"role": "tool", "tool_call_id": call.get("id"), "content": result}
         )
@@ -1208,8 +1248,13 @@ CALLER RECORDS: the caller was identified from their phone number as faculty{nam
 - The only thing not available to faculty here is one individual student's full record looked up by register number: for that, offer the reception.""",
 }
 PHONE_RECORDS["parent"] = PHONE_RECORDS["student"]
+# Since 2026-10-23 the calling number is not required for marks and attendance: register number
+# and date of birth are the two factors (erp-lookup /student), so a caller whose number is not on
+# file gets the same steps as a registered student.
+_STUDENT_STEPS = PHONE_RECORDS["student"].split("\n", 2)[2]
 PHONE_RECORDS_UNKNOWN = """
-CALLER RECORDS: this caller is not a registered student, parent or faculty member. If they ask about marks or attendance, say politely that this is only available to registered students and parents and offer to connect them to the reception. Do not ask for a register number."""
+CALLER RECORDS: this caller's number is not on file as a student, parent or faculty member. Never mention that or how you know it. Marks and attendance are available to anyone who can give the student's register number and date of birth, whatever phone they call from. Class details for faculty are not available to this caller: offer the reception.
+""" + _STUDENT_STEPS
 
 
 _IST = timezone(timedelta(hours=5, minutes=30))
@@ -1349,6 +1394,7 @@ async def _build_full_messages(
             + STYLE_BLOCKS.get(language, "")
             + (PHONE_TANGLISH_NO_BRO if phone and language == "ta_en" else "")
             + (_phone_block(caller) if phone else "")
+            + (records_lookup.prompt_block(voice) if not phone and records_lookup.web_enabled(None) else "")
             + derive_state(messages, session_id).prompt_block(),
         },
         *messages,  # preserves every prior user/assistant turn
@@ -1402,7 +1448,8 @@ async def _generate_reply(
         messages, voice=(source in _SPOKEN_SOURCES), session_id=session_id,
         phone=(source == "phone"), caller=caller,
     )
-    all_tools = [CAPTURE_LEAD_TOOL, *(client_tools or [])]
+    all_tools = _our_tools(client_tools)
+    owned_names = _owned_tool_names(client_tools)
     response = await chat_client.chat.completions.create(
         model=CHAT_MODEL,
         messages=full_messages,
@@ -1418,7 +1465,7 @@ async def _generate_reply(
     # the client unsaved on this non-streaming path (the website's typed chat).
     if choice.message.tool_calls:
         calls = choice.message.model_dump().get("tool_calls") or []
-        foreign = _foreign_tool_calls(calls)
+        foreign = _foreign_tool_calls(calls, owned_names)
         if foreign:
             # The caller's tool: save any lead in the same turn, then hand the
             # caller's calls back unresolved (it runs them and calls again).
@@ -1426,7 +1473,7 @@ async def _generate_reply(
             if owned:
                 await _resolve_tool_calls(full_messages, {"role": "assistant", "content": None, "tool_calls": owned},
                                           source, session_id)
-            choice.message.tool_calls = [c for c in choice.message.tool_calls if c.function.name not in OWNED_TOOLS]
+            choice.message.tool_calls = [c for c in choice.message.tool_calls if c.function.name not in owned_names]
             return response
         extended_messages = await _resolve_tool_calls(
             full_messages, choice.message.model_dump(), source, session_id
@@ -1446,7 +1493,7 @@ async def _generate_reply(
         if again.tool_calls:
             # The model may repeat capture_lead or ask for a caller tool after the lead is saved:
             # the caller only ever sees its own tools.
-            again.tool_calls = [c for c in again.tool_calls if c.function.name not in OWNED_TOOLS] or None
+            again.tool_calls = [c for c in again.tool_calls if c.function.name not in owned_names] or None
     return response
 
 
@@ -1472,7 +1519,8 @@ async def _stream_reply_sse(
         messages, voice=(source in _SPOKEN_SOURCES), session_id=session_id,
         phone=(source == "phone"), caller=caller,
     )
-    all_tools = [CAPTURE_LEAD_TOOL, *(client_tools or [])]
+    all_tools = _our_tools(client_tools)
+    owned_names = _owned_tool_names(client_tools)
     current_messages = full_messages
 
     for round_no in range(3):  # a forced lead, then the model's reply (or a repeat call), then a last reply
@@ -1555,7 +1603,7 @@ async def _stream_reply_sse(
                 for entry in tool_calls.values()
             ],
         }
-        foreign = _foreign_tool_calls(assistant_message["tool_calls"])
+        foreign = _foreign_tool_calls(assistant_message["tool_calls"], owned_names)
         if foreign:
             # The caller's tool: save any lead in the same turn, then send the
             # caller's calls on unresolved (it runs them and calls again).
@@ -1627,6 +1675,7 @@ async def widget_chat(payload: WidgetChatRequest, request: Request):
     if public_limits.too_long(payload.messages):
         raise HTTPException(status_code=413, detail="message_too_long")
 
+    records_lookup.visitor_address.set(public_limits.request_address(request))  # per-address cap on records lookups
     response = await _generate_reply(
         public_limits.trim_history(payload.messages), source="chat", session_id=payload.session_id
     )
