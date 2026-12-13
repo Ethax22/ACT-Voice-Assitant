@@ -199,3 +199,50 @@ def test_the_phone_agents_records_call_is_still_handed_back_to_it(monkeypatch):
         "/v1/chat/completions", headers={"x-source": "phone", "x-session-id": "ph-1"},
         json={"messages": [user("hi")], "tools": [phone_tool]}).json()
     assert body["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "get_student_report"
+
+
+# ---- 2026-12-13: fixes from a real Tamil call and a typed chat on the test server (made-up values only)
+def test_a_register_number_said_in_pieces_is_joined_in_code():
+    pieces = [user("அந்த ஸ்டூடெண்ட்டோட ரெஜிஸ்டர் நம்பர் வந்து 3128."), user("2 6."), user("104."), user("001.")]
+    assert R.register_number_said(pieces) == "312826104001"
+    words = [user("three one two eight"), user("two six"), user("one zero four"), user("double zero one")]
+    assert R.register_number_said(words) == "312826104001"
+    # a correction replaces the earlier number; a date of birth does not join the digits
+    assert R.register_number_said([user("312826104001"), bot("Is that right?"), user("no"), user("312826104002")]) == "312826104002"
+    assert R.register_number_said([user("312826104001"), user("my DOB is Jan 3 2009")]) == "312826104001"
+
+
+def test_the_model_is_told_what_was_heard_so_far_and_never_left_to_finish_the_number():
+    ask = bot("Please tell me the student's register number.")
+    partial = R.register_state_block([ask, user("3128"), bot("go on"), user("2 6")], voice=True)
+    assert "4 of 12" not in partial and "6 of 12" in partial and "three one two eight two six" in partial
+    assert "Do not read back" in partial and "get_student_report" in partial
+    done = R.register_state_block([ask, user("3128"), user("26"), user("104"), user("001")], voice=True)
+    assert "three one two eight two six one zero four zero zero one" in done and "English digit words" in done
+    typed = R.register_state_block([ask, user("31282610400")], voice=False)
+    assert "11 digits" in typed and "needs 12" in typed
+    assert R.register_state_block([user("what are the fees for 2 years")], voice=True) == ""  # not about records
+    assert "6 of 12" in R.prompt_block(True, [ask, user("312826")])
+
+
+def test_more_ways_of_saying_a_date_of_birth_are_understood():
+    said = lambda t: R.date_the_caller_said([user(t)])
+    assert said("I want both , my DOB is Jan 3 2009") == "03-01-2009"
+    assert said("3 Jan 2009") == "03-01-2009" and said("Sept 3 2009") == "03-09-2009"
+    assert said("Yeah, the student's date of birth is January three, two thousand nine.") == "03-01-2009"
+    assert said("twenty first of March two thousand six") == "21-03-2006"
+    assert said("marks of 2 courses") is None and said("yes") is None
+
+
+def test_a_date_the_parser_cannot_read_only_counts_if_the_model_gave_it_as_dd_mm_yyyy(monkeypatch):
+    sent = []
+
+    async def fake_post(path, body):
+        sent.append(body)
+        return {"status": "ok", "speech": "marks"}
+    monkeypatch.setattr(R, "_post", fake_post)
+    msgs = [user("312826104001"), user("birthday is third of january in two thousand nine")]
+    bad = asyncio.run(R.lookup(msgs, {"date_of_birth": "January 3rd", "topic": "both"}, "s1"))
+    assert bad["status"] == "need_details" and not sent
+    good = asyncio.run(R.lookup(msgs, {"date_of_birth": "03-01-2009", "topic": "both"}, "s2"))
+    assert good["status"] == "ok" and sent[0]["date_of_birth"] == "03-01-2009"

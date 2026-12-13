@@ -507,6 +507,7 @@ def _wants_hang_up(text: str) -> bool:
 _TAMIL_MONTHS = "ஜனவரி|பிப்ரவரி|மார்ச்|ஏப்ரல்|மே|ஜூன்|ஜூலை|ஆகஸ்ட்|செப்டம்பர்|அக்டோபர்|நவம்பர்|டிசம்பர்"
 _DATE_LIKE = re.compile(
     r"january|february|march|april|may|june|july|august|september|october|november|december|" + _TAMIL_MONTHS
+    + r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b"
     + r"|\b\d{1,2}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{2,4}\b", re.I)
 _DOB_ASKED = re.compile(r"date of birth|\bdob\b", re.I)
 _REG_ASKED = re.compile(r"register number|reg(?:ister)?\.? ?(?:no|number)", re.I)
@@ -687,8 +688,14 @@ def _forced_tool_choice(
 
     # The date of birth is the last thing asked for, so the answer to it completes the request.
     unanswered = _no_reply_since_last_user_message(messages)
+    if records_lookup.web_enabled(client_tools):
+        # Website: the same check the tool itself makes (a full 12-digit register number, joined from the
+        # pieces the visitor said, and a date), so a half-said number never forces a lookup.
+        gave_both = bool(_DATE_LIKE.search(latest)) and records_lookup.missing_detail(messages) is None
+    else:
+        gave_both = _gave_register_number_and_dob(messages, latest)
     if ("get_student_report" in names and caller_role in ("student", "parent", "unknown", "", None) and unanswered
-            and _gave_register_number_and_dob(messages, latest)):
+            and gave_both):
         return force("get_student_report")
     # Faculty: the caller confirms the read-back faculty ID, or picks a class from the list the
     # tool returned. The phone agent still refuses an ID the caller never said.
@@ -1394,7 +1401,7 @@ async def _build_full_messages(
             + STYLE_BLOCKS.get(language, "")
             + (PHONE_TANGLISH_NO_BRO if phone and language == "ta_en" else "")
             + (_phone_block(caller) if phone else "")
-            + (records_lookup.prompt_block(voice) if not phone and records_lookup.web_enabled(None) else "")
+            + (records_lookup.prompt_block(voice, messages) if not phone and records_lookup.web_enabled(None) else "")
             + derive_state(messages, session_id).prompt_block(),
         },
         *messages,  # preserves every prior user/assistant turn

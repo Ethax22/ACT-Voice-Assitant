@@ -93,43 +93,155 @@ WEB_RECORDS_BLOCK = """
 
 MARKS AND ATTENDANCE (students and parents on the website): if the visitor asks for a student's marks or attendance percentage, do not answer with college rules or the attendance policy; go straight to these steps.
 - Ask for the student's register number first, one question at a time.{voice_readback} Then, if you do not yet know whether they want marks, attendance or both, ask that. Ask for the student's date of birth LAST, then call get_student_report with it as DD-MM-YYYY, day first ("April 12, 2005" is 12-04-2005, never 04-12-2005). Never call get_student_report before the visitor has actually said both the register number and the date of birth, and never make either up.
-- Say the tool's `speech` in the visitor's language, but keep every name, subject and number exactly as it is. Never add, change, round or guess any number or subject name.
+- Say the tool's `speech` in the visitor's language, but keep every name, subject and number exactly as it is. Never add, change, round or guess any number or subject name. Keep the exam name whole, as in the speech ("Internal Assessment Test 2"): never shorten it to "internal assessment" or drop its number, because "test 2" must not sound like "2 marks". Keep the reply short: each subject once with its figure, and nothing else.
 - Only the tool decides whether the details are right. Every time the visitor gives a register number or date of birth, call get_student_report again, even right after a failure; never say details could not be verified unless the tool has just returned that. If the status is verification_failed, say so once and let them try again; after a second failure suggest contacting the department office. Never say which detail was wrong and never say whether a register number exists. If the status is locked or error, say the speech and suggest the department office.
 - Never say a register number, date of birth or marks to anyone the tool has not verified, and never discuss another person's record."""
 
-_VOICE_READBACK = (" When they give it, read it back digit by digit with single spaces and ask if it is right "
+_VOICE_READBACK = (" When they give it, read it back digit by digit as English digit words (\"three one two...\") and ask if it is right "
                    "(speech recognition can mishear a digit); if not, take the new number and read it back again.")
 
 
-def prompt_block(voice: bool) -> str:
-    return WEB_RECORDS_BLOCK.format(voice_readback=_VOICE_READBACK if voice else "")
+def prompt_block(voice: bool, messages: list[dict] | None = None) -> str:
+    return WEB_RECORDS_BLOCK.format(voice_readback=_VOICE_READBACK if voice else "") + register_state_block(messages or [], voice)
+
+
+_SPELLED = "zero one two three four five six seven eight nine".split()
+_RECORDS_CONTEXT = re.compile(r"regist|ரெஜிஸ்ட|ரிஜிஸ்ட|rejist|mark|attendance|மார்க்|அட்டென்", re.I)
+
+
+def spelled(digits: str) -> str:
+    """Digits as English words, one by one: "three one two eight". Used for every language, Tamil and
+    Tanglish included: the visitor wants numbers said in English (Prakash, 2026-12-13)."""
+    return " ".join(_SPELLED[int(d)] for d in digits)
+
+
+def register_state_block(messages: list[dict], voice: bool) -> str:
+    """What the code has heard of the register number so far, for the model to go by instead of guessing.
+    Empty unless the conversation is about marks or attendance and the visitor has given digits."""
+    recent = " ".join(m["content"] for m in messages[-8:] if isinstance(m.get("content"), str))
+    if not _RECORDS_CONTEXT.search(recent):
+        return ""
+    digits = register_digits_so_far(messages)
+    if not digits:
+        return ""
+    full = register_number_said(messages)
+    if full:
+        return (f"\n- Register number heard from the visitor (code joined what they said), and it is complete, all 12 digits: {spelled(full)}. When you read it back, "
+                "say exactly these digits as English digit words, one by one, in every language (Tamil and Tanglish too); "
+                "never use any other digits, and do not say it in Tamil number words.")
+    if len(digits) > 12:
+        return ("\n- The visitor has given more than 12 digits, so something was misheard. Do not read any back. "
+                "Ask them in one short line to say the 12-digit register number again slowly.")
+    if voice:
+        return (f"\n- The visitor is still giving the register number: {len(digits)} of 12 digits so far "
+                f"({spelled(digits)}). It is not complete. Reply with a very short line asking them to go on with the "
+                "rest (like 'Okay, go on'). Do not read back, repeat, count, guess or finish the digits, and do not call get_student_report.")
+    return (f"\n- The register number the visitor typed has {len(digits)} digits ({spelled(digits)}), but it needs 12. "
+            "Ask them to check it and send the full number. Do not guess the missing digits and do not call get_student_report.")
 
 
 # ---------------------------------------------------------------- what the visitor actually said
 _DATE_LIKE = re.compile(
     r"january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|\b(?:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b"
     r"|ஜனவரி|பிப்ரவரி|மார்ச்|ஏப்ரல்|மே|ஜூன்|ஜூலை|ஆகஸ்ட்|செப்டம்பர்|அக்டோபர்|நவம்பர்|டிசம்பர்"
     r"|\b\d{1,2}\s*[-/.]\s*\d{1,2}\s*[-/.]\s*\d{2,4}\b", re.I)
 # Register numbers are 12 digits starting 31 (312826999001); a phone number with +91 is not one.
 _REG = re.compile(r"(?<!\d)3\s?1\s?(?:\d\s?){9}\d(?!\d)")
 _MONTHS = {"january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6, "july": 7,
            "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
+           "jan": 1, "feb": 2, "mar": 3, "apr": 4, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "sept": 9,
+           "oct": 10, "nov": 11, "dec": 12,
            "ஜனவரி": 1, "பிப்ரவரி": 2, "மார்ச்": 3, "ஏப்ரல்": 4, "மே": 5, "ஜூன்": 6, "ஜூலை": 7,
            "ஆகஸ்ட்": 8, "செப்டம்பர்": 9, "அக்டோபர்": 10, "நவம்பர்": 11, "டிசம்பர்": 12}
 _MONTH_ALT = "|".join(sorted(_MONTHS, key=len, reverse=True))
 _TAIL = r"[^\s\d,.]*"
 _DMY_NUMERIC = re.compile(r"\b(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})\b")
 _D_MONTH_Y = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s*(?:of\s+)?({_MONTH_ALT}){_TAIL}\.?,?\s*(\d{{4}})", re.I)
-_MONTH_D_Y = re.compile(rf"({_MONTH_ALT}){_TAIL}\.?\s*(\d{{1,2}})(?:st|nd|rd|th)?,?\s*(\d{{4}})", re.I)
+_MONTH_D_Y = re.compile(rf"\b({_MONTH_ALT}){_TAIL}\.?\s*(\d{{1,2}})(?:st|nd|rd|th)?,?\s*(\d{{4}})", re.I)
+
+
+def _normalised(text: str) -> str:
+    """Number words to digits, one comma or sentence piece at a time: "January three, two thousand nine"
+    must not run together into 5009 (2026-12-13)."""
+    return ", ".join(normalize_spoken_numbers(piece) for piece in re.split(r",|\.(?=\s|$)", text))
 
 
 def _visitor_turns(messages: list[dict]) -> list[str]:
-    return [normalize_spoken_numbers(m["content"]) for m in messages
+    return [_normalised(m["content"]) for m in messages
             if m.get("role") == "user" and isinstance(m.get("content"), str)]
 
 
+# Register numbers said in pieces. Speech recognition cuts at every pause, so "3128", "2 6", "104", "001"
+# arrive as four turns (a real Tamil call, 2026-12-13); the model, seeing none of them as a number,
+# invented "312821205017, ...18, ...19". So the digits are joined here, in code.
+_DIGIT_WORDS = {"zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+                "six": "6", "seven": "7", "eight": "8", "nine": "9"}
+_TEEN_WORDS = {"ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14", "fifteen": "15",
+               "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19"}
+_TENS_WORDS = {"twenty": 2, "thirty": 3, "forty": 4, "fifty": 5, "sixty": 6, "seventy": 7, "eighty": 8, "ninety": 9}
+_REPEAT_WORDS = {"double": 2, "triple": 3}
+_MAX_OTHER_WORDS = 8  # a digits turn is mostly digits ("அந்த ரெஜிஸ்டர் நம்பர் வந்து 3128" has five other words)
+
+
+def _turn_digits(text: str) -> tuple[str, int]:
+    """The digits in one visitor turn, read digit by digit ("three one", "double zero", "twenty six" as 26),
+    and how many other words the turn had."""
+    out: list[str] = []
+    other = 0
+    # Latin words, digit runs, and any other chunk (Tamil script has combining marks, which \w does not match)
+    words = re.findall(r"\d+|[a-z]+|[^\s\d,.;:!?a-z]+", text.lower())
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w.isdigit():
+            out.append(w)
+        elif w in _REPEAT_WORDS and i + 1 < len(words) and words[i + 1] in _DIGIT_WORDS:
+            out.append(_DIGIT_WORDS[words[i + 1]] * _REPEAT_WORDS[w])
+            i += 1
+        elif w in _TENS_WORDS:
+            if i + 1 < len(words) and words[i + 1] in _DIGIT_WORDS and words[i + 1] != "zero":
+                out.append(f"{_TENS_WORDS[w]}{_DIGIT_WORDS[words[i + 1]]}")
+                i += 1
+            else:
+                out.append(f"{_TENS_WORDS[w]}0")
+        elif w in _TEEN_WORDS:
+            out.append(_TEEN_WORDS[w])
+        elif w in _DIGIT_WORDS:
+            out.append(_DIGIT_WORDS[w])
+        else:
+            other += 1
+        i += 1
+    return "".join(out), other
+
+
+def register_digits_so_far(messages: list[dict]) -> str:
+    """The digits of the register number the visitor is giving: the newest run of consecutive visitor turns
+    that are mostly digits (a turn without digits, or a date of birth, ends the run), oldest first."""
+    run: list[str] = []
+    for text in reversed([m["content"] for m in messages
+                          if m.get("role") == "user" and isinstance(m.get("content"), str)]):
+        digits, other = _turn_digits(text)
+        if not digits or _DATE_LIKE.search(text) or other > _MAX_OTHER_WORDS:
+            if run:
+                break
+            continue
+        run.append(digits)
+    return "".join(reversed(run))
+
+
+def _complete_register(digits: str) -> str | None:
+    """The last 12-digit register number (starts 31) inside `digits`, or None."""
+    found = re.findall(r"(?=(31\d{10}))", digits)
+    return found[-1] if found else None
+
+
 def register_number_said(messages: list[dict]) -> str | None:
-    """The newest 12-digit run in the visitor's own words (spaces allowed between digits), or None."""
+    """The register number in the visitor's own words, or None: digits said in pieces are joined first,
+    then the newest 12-digit run in any single turn (spaces allowed between digits)."""
+    joined = _complete_register(register_digits_so_far(messages))
+    if joined:
+        return joined
     for text in reversed(_visitor_turns(messages)):
         runs = _REG.findall(text)
         if runs:
@@ -205,7 +317,12 @@ async def lookup(messages: list[dict], args: dict, session_id: str | None) -> di
         logger.warning("[records] lookup cap reached (session %s)", (session_id or "-")[:8])
         return dict(LOCKED)
     reg_no = register_number_said(messages) or ""
-    dob = date_the_caller_said(messages) or str(args.get("date_of_birth", ""))
+    dob = date_the_caller_said(messages)
+    if not dob:  # said in a way the parser does not know: the model's reading counts only if it is DD-MM-YYYY
+        guess = str(args.get("date_of_birth", "")).strip()
+        if not re.fullmatch(r"(0[1-9]|[12]\d|3[01])-(0[1-9]|1[0-2])-\d{4}", guess):
+            return {"status": "need_details", "speech": "Ask the visitor to say the student's date of birth again, day, month and year."}
+        dob = guess
     topic = args.get("topic") if args.get("topic") in ("marks", "attendance", "both") else "both"
     logger.info("[records] lookup topic=%s subject=%r", topic, args.get("subject"))  # no register number or date of birth in logs
     result = await _post("/student", {"caller_number": "", "reg_no": reg_no, "date_of_birth": dob,
