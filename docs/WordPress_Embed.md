@@ -97,3 +97,18 @@ iframe, and the live server over HTTPS.
 - The college must be told the widget sends chats and voice to Sarvam and Cartesia
   (already accepted for student records, see CLAUDE.md) and that transcripts and call
   audio are kept for 90 days. A privacy line on the site is their call.
+
+## Test run on the Azure server, 2026-12-14
+
+Pushed both repos, updated the VM, and swapped nginx to the public config (the old config is saved on the VM as
+`~/nginx-act-agent.backup-20261214-171543`). `WIDGET_ALLOWED_ORIGINS` on both services is the Azure address;
+`VOICE_MAX_SESSIONS=10`. The page may be framed only by `http://localhost:9400` and `http://127.0.0.1:9400`
+(**temporary test origins**: the college's domain must be added to `frame-ancestors` in
+`/etc/nginx/sites-available/act-agent` before the real site loads the widget, and the two test origins removed).
+
+Checked from a local WordPress (WordPress Playground on port 9400, snippet in `<head>`) loading everything from the
+Azure server over HTTPS: button and panel appear, typed question answered, `embed.js` and the widget load with no
+password, `/test` still asks for the password, a voice websocket from the allowed origin connects and streams the
+greeting, and one from another origin is refused (403). **Not checked:** a real microphone through the iframe (needs a
+person at a browser), a phone-width view against the live server, the college's own theme and caching plugin.
+The server has no site password while this config is in place.
