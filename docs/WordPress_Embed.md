@@ -109,6 +109,7 @@ Pushed both repos, updated the VM, and swapped nginx to the public config (the o
 Checked from a local WordPress (WordPress Playground on port 9400, snippet in `<head>`) loading everything from the
 Azure server over HTTPS: button and panel appear, typed question answered, `embed.js` and the widget load with no
 password, `/test` still asks for the password, a voice websocket from the allowed origin connects and streams the
-greeting, and one from another origin is refused (403). **Not checked:** a real microphone through the iframe (needs a
-person at a browser), a phone-width view against the live server, the college's own theme and caching plugin.
+greeting, and one from another origin is refused (403). **Confirmed by Prakash the same day:** a voice call with a real microphone through the iframe works.
+**Not checked:** a voice call on a phone, a phone-width view against the live server, the college's own theme and
+caching plugin.
 The server has no site password while this config is in place.
