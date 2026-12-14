@@ -18,11 +18,20 @@ So detection here is a one-shot batch STT call on a short buffered snippet
 of the visitor's mic audio, BEFORE opening the realtime pipeline — not a
 continuous "auto" mode on the realtime service itself.
 """
+import asyncio
 import io
 import os
 import struct
 
 import aiohttp
+from loguru import logger
+
+# aiohttp's own default is a five-minute total; a stuck request would hold the detection
+# task (and, for /detect-language, the visitor's connection) that long.
+SARVAM_STT_URL = "https://api.sarvam.ai/speech-to-text"
+_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=8)
+_RETRY_WAIT_S = 0.5       # wait before the one retry when Sarvam sends no Retry-After
+_MAX_RETRY_WAIT_S = 2.0   # never wait longer than this: the detection is only useful quickly
 
 # Only the two languages this pipeline actually serves — a detection outside
 # this set (a visitor speaking a third language) falls back to the caller's
@@ -84,20 +93,37 @@ async def detect_language_and_transcript(
     """
     sarvam_api_key = os.environ["SARVAM_API_KEY"]
     wav_bytes = _pcm16_to_wav(pcm16_audio, sample_rate)
-
-    form = aiohttp.FormData()
-    form.add_field("file", wav_bytes, filename="snippet.wav", content_type="audio/wav")
-    form.add_field("model", "saaras:v4")
-    form.add_field("language_code", "unknown")
-
     headers = {"api-subscription-key": sarvam_api_key}
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            "https://api.sarvam.ai/speech-to-text", data=form, headers=headers
-        ) as response:
-            if response.status != 200:
-                return None, None
-            data = await response.json()
+
+    data = None
+    # Sarvam's REST speech-to-text allows 150 requests a minute on pay-as-you-go. Over that it
+    # answers 429 (or 503 when busy); one more try after a short wait usually gets through.
+    # Anything else, or a second failure, means "could not tell" and the call stays as it is.
+    for attempt in (1, 2):
+        form = aiohttp.FormData()  # a FormData cannot be sent twice, so build it per attempt
+        form.add_field("file", wav_bytes, filename="snippet.wav", content_type="audio/wav")
+        form.add_field("model", "saaras:v4")
+        form.add_field("language_code", "unknown")
+        async with aiohttp.ClientSession(timeout=_REQUEST_TIMEOUT) as session:
+            async with session.post(SARVAM_STT_URL, data=form, headers=headers) as response:
+                if response.status == 200:
+                    data = await response.json()
+                    break
+                if response.status in (429, 503) and attempt == 1:
+                    try:
+                        wait = float(response.headers.get("Retry-After", ""))
+                    except ValueError:
+                        wait = _RETRY_WAIT_S
+                    wait = min(max(wait, 0.2), _MAX_RETRY_WAIT_S)
+                else:
+                    if response.status == 402:
+                        logger.error("Sarvam answered 402: credit balance used up (language detection)")
+                    else:
+                        logger.warning(f"Language detection: Sarvam answered {response.status}")
+                    return None, None
+        await asyncio.sleep(wait)
+    if data is None:
+        return None, None
 
     language_code = data.get("language_code")  # e.g. "en-IN", "ta-IN"
     if not language_code:

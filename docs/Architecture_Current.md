@@ -204,3 +204,25 @@ both are read), `CARTESIA_VOICE_ID`, optional `CARTESIA_MODEL`, `CARTESIA_SPEED`
 - `sensitive_topics.md` still holds placeholder text pending admissions wording.
 - Sentiment labels not validated against hand labels.
 - Not deployed; dev uses localhost / ngrok.
+
+## When Sarvam refuses (added 2026-12-14)
+
+Limits checked against Sarvam's docs and the college's Pay As You Go plan: speech-to-text 150 requests a
+minute, Sarvam 105B chat 60 a minute (the real ceiling; Pro is 200), and the streaming limiter reacts to how
+fast new connections open, not how many are held (burst rejects close with code 1003). Website voice
+sessions are capped by `VOICE_MAX_SESSIONS` (10 set on 2026-12-14). What the code does on a refusal:
+
+- **Chat (rag-backend):** the OpenAI SDK retries 429/503/connection errors twice (`max_retries=2`). After
+  that the voice stream carries a spoken apology and ends with `[DONE]` (it used to end with nothing, so the
+  caller heard silence); typed chat returns the apology as the reply. A 402 (credits used up) is logged as an
+  ERROR saying to add credits. A stream that breaks part-way keeps the words already sent. The Tamil and
+  Tanglish apology lines are not yet reviewed by a native speaker.
+- **Language check (`language_detection.py`):** 8 s timeout, one retry after a 429/503 (honours Retry-After up
+  to 2 s), no retry on 402; any failure means "could not tell" and the call stays on its language.
+- **Streaming speech-to-text (`resilient_stt.py`):** random 0-0.3 s wait before each new connection, up to 3
+  connection attempts, and an `on_stt_failed` event if it cannot open or Sarvam closes it within 3 s. The
+  website pipeline then closes the call with code 4429 "busy" (the widget says "Voice chat is busy right
+  now"). Settings: `SARVAM_STT_CONNECT_ATTEMPTS`, `SARVAM_STT_CONNECT_JITTER_S`.
+- Checked with simulated 429/503/402/connection errors and a local server (tests `test_llm_failures.py`,
+  `test_sarvam_failures.py`). **Not checked against a real Sarvam rejection** (1003): that needs a real burst
+  of calls.

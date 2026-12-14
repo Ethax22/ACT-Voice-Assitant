@@ -20,6 +20,8 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pipecat.pipeline.runner import PipelineRunner
 
+from loguru import logger
+
 from conversation_logger import prune_old_logs
 from language_detection import detect_language
 from pipeline import PipelineProfile, build_pipeline
@@ -127,7 +129,11 @@ async def detect_language_route(request: Request):
     pcm16_audio = await request.body()
     if web_call_limits.DETECT_LANGUAGE_MAX_BYTES and len(pcm16_audio) > web_call_limits.DETECT_LANGUAGE_MAX_BYTES:
         return JSONResponse({"detail": "audio_too_long"}, status_code=413)
-    language = await detect_language(pcm16_audio)
+    try:
+        language = await detect_language(pcm16_audio)
+    except Exception as e:  # a Sarvam hiccup must not stop the call: None means "stay on the default"
+        logger.warning(f"/detect-language failed: {e}")
+        language = None
     return {"language": language}
 
 

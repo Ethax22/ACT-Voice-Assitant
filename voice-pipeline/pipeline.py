@@ -222,7 +222,7 @@ def build_pipeline(websocket, language: Language, session_id: str, profile: Pipe
     from pipecat.processors.aggregators.llm_context import LLMContext
     from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
     from pipecat.services.openai.llm import OpenAILLMService
-    from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
+    from resilient_stt import ResilientSarvamRealtimeSTTService
     from pipecat.services.cartesia.tts import CartesiaTTSService, GenerationConfig
     from pipecat.services.tts_service import TextAggregationMode
     from pipecat.transports.websocket.fastapi import (
@@ -273,10 +273,10 @@ def build_pipeline(websocket, language: Language, session_id: str, profile: Pipe
         ),
     )
 
-    stt = SarvamRealtimeSTTService(
+    stt = ResilientSarvamRealtimeSTTService(
         api_key=sarvam_api_key,
         prefix_padding_ms=VAD_TUNING["prefix_padding_ms"],
-        settings=SarvamRealtimeSTTService.Settings(
+        settings=ResilientSarvamRealtimeSTTService.Settings(
             model=STT_MODEL,
             language_code=language_code,
             threshold=VAD_TUNING["threshold"],
@@ -286,6 +286,18 @@ def build_pipeline(websocket, language: Language, session_id: str, profile: Pipe
             min_speech_duration_ms=VAD_TUNING["min_speech_duration_ms"],
         ),
     )
+
+    # Sarvam refuses a new streaming connection if too many open at once (resilient_stt.py).
+    # After its retries, end the call with the widget's "busy" message instead of leaving a
+    # visitor talking to a call that cannot hear. The phone line has its own hang-up path.
+    @stt.event_handler("on_stt_failed")
+    async def _on_stt_failed(service, reason):
+        if profile.serializer is None:  # the website widget (the phone profiles carry a serializer)
+            import web_call_limits
+            try:
+                await websocket.close(code=web_call_limits.BUSY_CODE, reason="busy")
+            except Exception:
+                pass  # already closed
 
     # RAG backend exposes /v1/chat/completions, so base_url is the backend's
     # /v1 root — the OpenAI-compatible client appends "/chat/completions".

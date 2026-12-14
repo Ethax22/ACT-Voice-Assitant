@@ -37,7 +37,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import httpx
-from openai import AsyncOpenAI
+from openai import APIError, AsyncOpenAI
 
 from language_style import detect_style
 from spoken_numbers import normalize_spoken_numbers
@@ -114,6 +114,12 @@ chat_client = AsyncOpenAI(
         limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=300),
         timeout=httpx.Timeout(60.0, connect=10.0),
     ),
+    # The SDK retries a 429 (rate limit), 503 and connection errors this many times with
+    # exponential backoff (it also honours Retry-After). That is its default, written out
+    # so it is a decision: more retries would make a spoken answer late. A 402 (credits
+    # used up) is never retried. What happens after the retries are used up:
+    # _llm_unavailable_reply().
+    max_retries=2,
 )
 CHAT_MODEL = "sarvam-105b"
 # sarvam-105b has chain-of-thought reasoning ON by default (reasoning_effort
@@ -259,6 +265,39 @@ def _tool_call_sse(calls: list[dict]):
                             for i, c in enumerate(calls)]}
     yield f"data: {json.dumps({**base, 'choices': [{'index': 0, 'delta': delta, 'finish_reason': None}]})}\n\n"
     yield f"data: {json.dumps({**base, 'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'tool_calls'}]})}\n\n"
+
+
+# Said (or shown) when Sarvam cannot answer even after the SDK's retries: a rate limit (429),
+# overload (503), no credits (402) or no connection. Without it a voice caller hears nothing and
+# a typed-chat visitor gets a raw error. The Tamil and Tanglish lines are not yet reviewed by a
+# native speaker.
+_LLM_DOWN_REPLY = {
+    "en": "Sorry, I'm having trouble answering right now. Please try again in a moment.",
+    "ta": "மன்னிக்கவும், இப்போது பதில் சொல்வதில் சிரமம் உள்ளது. சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்.",
+    "ta_en": "Sorry, ippo answer panrathula konjam problem irukku. Konjam neram kazhichu thirumba try pannunga.",
+}
+
+
+def _llm_unavailable_reply(exc: APIError, messages: list[dict]) -> str:
+    """Log why the language model could not answer, and give the apology in the visitor's style."""
+    status = getattr(exc, "status_code", None)
+    if status == 402:
+        logger.error("Sarvam answered 402: the credit balance is used up. Add credits (Sarvam "
+                     "dashboard, Settings > Billing); every chat and call fails until then.")
+    elif status in (429, 503):
+        logger.warning("Sarvam answered %s after retries: over the rate limit or overloaded", status)
+    else:
+        logger.error("Sarvam chat call failed (%s): %s", status or type(exc).__name__, exc)
+    return _LLM_DOWN_REPLY.get(_reply_language(messages), _LLM_DOWN_REPLY["en"])
+
+
+def _text_sse(text: str):
+    """A whole short reply as OpenAI chat-completion chunks, then [DONE]."""
+    base = {"id": f"chatcmpl-{uuid.uuid4().hex[:24]}", "object": "chat.completion.chunk",
+            "created": int(time.time()), "model": CHAT_MODEL}
+    yield f"data: {json.dumps({**base, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': text}, 'finish_reason': None}]}, ensure_ascii=False)}\n\n"
+    yield f"data: {json.dumps({**base, 'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]})}\n\n"
+    yield "data: [DONE]\n\n"
 
 
 _HEADER_TEXT = re.compile(r"[^\w .'-]")
@@ -1532,19 +1571,26 @@ async def _stream_reply_sse(
 
     for round_no in range(3):  # a forced lead, then the model's reply (or a repeat call), then a last reply
         t_round = time.perf_counter()
-        stream = await chat_client.chat.completions.create(
-            model=CHAT_MODEL,
-            messages=current_messages,
-            stream=True,
-            tools=all_tools,
-            # First round only: the follow-up round (after the tool result) must
-            # be free to answer in words.
-            **(_forced_tool_choice(messages, session_id, (caller or {}).get("role"), client_tools,
-                                   phone=(source == "phone"))
-               if round_no == 0 else {}),
-            **_temperature(source),
-            extra_body=DISABLE_REASONING,
-        )
+        try:
+            stream = await chat_client.chat.completions.create(
+                model=CHAT_MODEL,
+                messages=current_messages,
+                stream=True,
+                tools=all_tools,
+                # First round only: the follow-up round (after the tool result) must
+                # be free to answer in words.
+                **(_forced_tool_choice(messages, session_id, (caller or {}).get("role"), client_tools,
+                                       phone=(source == "phone"))
+                   if round_no == 0 else {}),
+                **_temperature(source),
+                extra_body=DISABLE_REASONING,
+            )
+        except APIError as exc:
+            # Rate limit / overload / no credits, after the SDK's retries. Say so instead of
+            # sending the voice pipeline an empty stream (the caller would hear nothing).
+            for chunk in _text_sse(_llm_unavailable_reply(exc, messages)):
+                yield chunk
+            return
         tool_calls: dict[int, dict] = {}
         saw_tool_calls = False
         chunk_count = 0
@@ -1581,6 +1627,16 @@ async def _stream_reply_sse(
                                     (session_id or "-")[:8], round_no + 1,
                                     (time.perf_counter() - t_start) * 1000)
                     yield f"data: {chunk.model_dump_json()}\n\n"
+        except APIError as exc:
+            # The stream broke part-way. Words already sent are kept (a half answer beats
+            # silence); with none sent, apologise. Either way the stream ends properly.
+            reply = _llm_unavailable_reply(exc, messages)
+            if content_chunk_count == 0:
+                for chunk in _text_sse(reply):
+                    yield chunk
+            else:
+                yield "data: [DONE]\n\n"
+            return
         except Exception:
             logger.exception(
                 "Stream raised after %d chunks (%d with content) — this would silently "
@@ -1683,9 +1739,13 @@ async def widget_chat(payload: WidgetChatRequest, request: Request):
         raise HTTPException(status_code=413, detail="message_too_long")
 
     records_lookup.visitor_address.set(public_limits.request_address(request))  # per-address cap on records lookups
-    response = await _generate_reply(
-        public_limits.trim_history(payload.messages), source="chat", session_id=payload.session_id
-    )
+    try:
+        response = await _generate_reply(
+            public_limits.trim_history(payload.messages), source="chat", session_id=payload.session_id
+        )
+    except APIError as exc:
+        # Not logged as a turn: the visitor got an apology, not an answer.
+        return {"reply": _llm_unavailable_reply(exc, payload.messages)}
     reply = response.choices[0].message.content
     if payload.session_id:
         log_turn(payload.session_id, payload.messages, reply)
