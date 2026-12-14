@@ -8,6 +8,9 @@ Swapping the destination later stays isolated to this file.
 import logging
 import os
 import re
+import sqlite3
+import threading
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import gspread
@@ -26,6 +29,50 @@ _IST = timezone(timedelta(hours=5, minutes=30))
 
 _worksheet = None
 _init_attempted = False
+
+# A second copy of every lead, on this server (decided 2026-12-14: "both"). The admin dashboard reads
+# it, and it keeps a lead whose Sheet write failed. Holds phone numbers: git-ignored (data/).
+_LEADS_DB = Path(os.environ.get("LEADS_DB", "").strip() or Path(__file__).parent / "data" / "leads.db")
+_db_lock = threading.Lock()
+_LEADS_SCHEMA = """CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_ist TEXT, name TEXT, phone TEXT, email TEXT, preferred_course TEXT,
+    language TEXT, source TEXT, in_sheet INTEGER NOT NULL DEFAULT 0)"""
+
+
+def _save_local(row: list) -> int | None:
+    """Store the lead in leads.db; returns its id, or None (logged) if that failed. Never raises."""
+    try:
+        with _db_lock:
+            _LEADS_DB.parent.mkdir(parents=True, exist_ok=True)
+            con = sqlite3.connect(_LEADS_DB, timeout=10)
+            try:
+                with con:
+                    con.execute(_LEADS_SCHEMA)
+                    cur = con.execute(
+                        "INSERT INTO leads (ts_ist, name, phone, email, preferred_course, language, source) "
+                        "VALUES (?,?,?,?,?,?,?)", row)
+                    return cur.lastrowid
+            finally:
+                con.close()
+    except Exception:
+        logger.exception("Failed to store the lead in the local leads database")
+        return None
+
+
+def _mark_in_sheet(lead_id: int | None) -> None:
+    if lead_id is None:
+        return
+    try:
+        with _db_lock:
+            con = sqlite3.connect(_LEADS_DB, timeout=10)
+            try:
+                with con:
+                    con.execute("UPDATE leads SET in_sheet = 1 WHERE id = ?", (lead_id,))
+            finally:
+                con.close()
+    except Exception:
+        logger.exception("Failed to mark lead %s as written to the Sheet", lead_id)
 
 
 def _get_worksheet():
@@ -101,12 +148,14 @@ def save_lead(
     logger.info("Lead captured: name=%r phone=%r email=%r course=%r lang=%s source=%s",
                 name, phone, email, preferred_course, language, source)
 
+    lead_id = _save_local(row)
     worksheet = _get_worksheet()
     if worksheet is None:
         return False
 
     try:
         worksheet.append_row(row)
+        _mark_in_sheet(lead_id)
         return True
     except Exception:
         logger.exception("Failed to append lead row to Google Sheet %s", _SHEET_ID)
