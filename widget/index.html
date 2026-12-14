@@ -476,6 +476,13 @@
     .widget { right: 16px; bottom: 92px; }
     .launcher { right: 16px; }
   }
+
+  /* ---------- Embed mode (?embed=1) ----------
+     The college's WordPress pages load this page in an iframe through embed.js.
+     Only the launcher and the panel are shown, on a transparent background; the
+     demo hero is for the standalone test page only. */
+  html.embed, html.embed body { background: transparent; min-height: 0; overflow: hidden; }
+  html.embed .hero { display: none; }
 </style>
 </head>
 <body>
@@ -651,13 +658,24 @@
     setTimeout(() => setSpeakingTopic(false), ms);
   }
 
+  // Embedded in the college website (see embed.js): the iframe starts small, just
+  // big enough for the launcher, and grows when the panel opens. Only open/closed
+  // is sent out; the page that holds the iframe is never given anything else.
+  const EMBED = new URLSearchParams(location.search).get('embed') === '1' && window.parent !== window;
+  if (EMBED) document.documentElement.classList.add('embed');
+  function notifyParent(open) {
+    if (EMBED) window.parent.postMessage({ source: 'agni-ai', type: 'state', open }, '*');
+  }
+
   function openWidget() {
+    notifyParent(true);
     widgetPanel.classList.add('open');
     launcherBtn.style.transform = 'scale(0)';
   }
   function closeWidget() {
     widgetPanel.classList.remove('open');
     launcherBtn.style.transform = 'scale(1)';
+    notifyParent(false);
   }
 
   launcherBtn.addEventListener('click', openWidget);
