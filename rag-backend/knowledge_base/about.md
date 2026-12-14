@@ -9,7 +9,7 @@ and autonomous status.
 - **Founded:** 2001, by Sri Balaji Charitable and Educational Trust
 - **Managed by:** the Agni family / Agni Group, a first-generation
   entrepreneurial venture
-- **Accreditation:** NAAC A+; NBA accredited (the website says 100% of eligible
+- **Accreditation:** NAAC A+ (the second-highest NAAC grade; A++ is the highest); NBA accredited (the website says 100% of eligible
   programmes are NBA accredited; ECE, EEE and CSE are confirmed NBA-accredited)
 - **Counselling Code (TNEA):** 1316
 

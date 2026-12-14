@@ -1,16 +1,23 @@
 # Courses & Departments at Agni
 
-## Undergraduate Programs (B.E. / B.Tech)
-- Artificial Intelligence and Data Science
-- Biomedical Engineering
-- Chemical Engineering
-- Civil Engineering
-- Computer Science & Engineering (CSE)
-- Electrical and Electronics Engineering (EEE)
-- Electronics & Communication Engineering (ECE)
-- Information Technology (IT)
-- Mechanical Engineering
-- Mechatronics Engineering
+## Undergraduate Programs (10 in all: 7 are B.E. and 3 are B.Tech)
+B.E. programs (7):
+- B.E. Computer Science & Engineering (CSE)
+- B.E. Electronics & Communication Engineering (ECE)
+- B.E. Electrical and Electronics Engineering (EEE)
+- B.E. Mechanical Engineering
+- B.E. Mechatronics Engineering
+- B.E. Civil Engineering
+- B.E. Biomedical Engineering
+
+B.Tech programs (3):
+- B.Tech Artificial Intelligence and Data Science
+- B.Tech Information Technology (IT)
+- B.Tech Chemical Engineering
+
+When a visitor asks "what B.Tech courses are there", list ONLY the three B.Tech programs above.
+When they ask "what B.E. courses are there", list ONLY the seven B.E. programs above. Never list all
+ten under either degree name. (Source: the programs list on the college's admissions page.)
 
 ## Postgraduate Programs (M.E. / M.Tech)
 - M.E. Structural Engineering
@@ -34,7 +41,9 @@ as PG offerings can vary by year.)
 ## Accreditation Notes
 - ECE, EEE, and CSE hold NBA (National Board of Accreditation) status at the
   UG level.
-- The institution overall holds NAAC A+ accreditation.
+- The institution overall holds NAAC A+ accreditation. NAAC grades run A++ (highest), A+ (second
+  highest), then A and below. So A+ is a very good grade but NOT the highest: never say A+ is the
+  highest grade, and never say A++ belongs to other colleges only.
 
 ## Curriculum Style
 As an autonomous college affiliated with Anna University, Agni designs its own

@@ -56,17 +56,23 @@ def test_phone_numbers_and_codes_stay_as_digits():
     assert say("24/7 and the 1st year") == "24/7 and the 1st year"
 
 
-def test_agni_is_said_with_the_stress_on_ag():
+def test_agni_is_said_with_the_stress_on_ag_and_a_vowel_that_depends_on_the_sentence_language():
+    # The soft "a" (the "u as in up" vowel came out as "Ugni" on a real call, 2026-10-27).
     assert say("Welcome to Agni College of Technology, this is Agni AI.") == \
-        "Welcome to <<ˈ|ʌ|g|n|i>> College of Technology, this is <<ˈ|ʌ|g|n|i>> AI."
-    assert say("Agni-ல படிக்கலாம்") == "<<ˈ|ʌ|g|n|i>>-ல படிக்கலாம்"
+        "Welcome to <<ˈ|ə|g|n|i>> College of Technology, this is <<ˈ|ə|g|n|i>> AI."
+    assert say("Agni is an autonomous college affiliated with Anna University.") == \
+        "<<ˈ|ə|g|n|i>> is an autonomous college affiliated with Anna University."
+    # Tamil sentences use the same vowel; Tamil-script "அக்னி" is left alone.
+    assert say("Agni-ல படிக்கலாம்") == "<<ˈ|ə|g|n|i>>-ல படிக்கலாம்"
+    assert say("அக்னி காலேஜ் பத்தி சொல்றேன்") == "அக்னி காலேஜ் பத்தி சொல்றேன்"
     assert say("Agnihotri") == "Agnihotri"          # a longer word is left alone
 
 
 def test_words_built_on_agni():
-    assert say("Agnians from Mechanical won.") == "<<ˈ|ʌ|g|n|i|ə|n|z>> from Mechanical won."
+    assert say("Agnians from Mechanical won.") == "<<ˈ|ə|g|n|i|ə|n|z>> from Mechanical won."
     assert say("Agnifest'26, Agniverse and the AGNIHACKATHON") == \
-        "<<ˈ|ʌ|g|n|i>> Fest'twenty-six, <<ˈ|ʌ|g|n|i>> Verse and the <<ˈ|ʌ|g|n|i>> Hackathon"
+        "<<ˈ|ə|g|n|i>> Fest'twenty-six, <<ˈ|ə|g|n|i>> Verse and the <<ˈ|ə|g|n|i>> Hackathon"
+    assert say("Agnians-ஓட Agniverse") == "<<ˈ|ə|g|n|i|ə|n|z>>-ஓட <<ˈ|ə|g|n|i>> Verse"
 
 
 def test_agnishwar_and_garuda_depend_on_the_sentence_language():
@@ -74,3 +80,17 @@ def test_agnishwar_and_garuda_depend_on_the_sentence_language():
         "Our Vice Chairman is Mr. <<ˈ|a|g|n|i|ʃ|w|ə|r>> Jayaprakash, the founder of <<ˈ|g|a|r|u|d|ɑː>> Aerospace."
     assert say("எங்க Vice Chairman Mr. Agnishwar Jayaprakash, Garuda Aerospace-ஓட founder.") == \
         "எங்க Vice Chairman Mr. <<ˈ|ʌ|g|n|i|ʃ|w|ə|r>> Jayaprakash, Garuda Aerospace-ஓட founder."
+
+
+def test_naac_grades_are_said_with_their_plus_signs():
+    # On a real call "NAAC A+" was heard as "NAAC A" (2026-10-27).
+    assert say("We hold NAAC A+ accreditation.") == "We hold NAAC A plus accreditation."
+    assert say("A++ is the highest, then A+ and B++.") == "A double plus is the highest, then A plus and B double plus."
+    assert say("நாங்க NAAC A+ grade வாங்கியிருக்கோம்.") == "நாங்க NAAC A plus grade வாங்கியிருக்கோம்."
+    assert say("We teach C++ and a 3.9 CGPA") == "We teach C++ and a three point nine CGPA"
+
+
+def test_anna_university_is_left_as_written():
+    # The soft-a spelling made it "Unna University" (Prakash, 2026-12-15); the voice says the plain word right in Tamil.
+    assert say("Agni is affiliated with Anna University.") == "<<ˈ|ə|g|n|i>> is affiliated with Anna University."
+    assert say("Anna University-ல படிக்கலாம்") == "Anna University-ல படிக்கலாம்"

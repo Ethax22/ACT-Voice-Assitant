@@ -4,7 +4,12 @@
 A: Yes, Agni is an autonomous institution affiliated with Anna University.
 
 **Q: Is Agni NAAC accredited?**
-A: Yes, Agni holds NAAC A+ accreditation.
+A: Yes, Agni holds NAAC A+ accreditation. On NAAC's scale A++ is the highest grade and A+ is the
+second highest, so say A+ is a strong grade, not the highest.
+
+**Q: Which courses are B.E. and which are B.Tech?**
+A: Seven are B.E.: CSE, ECE, EEE, Mechanical, Mechatronics, Civil and Biomedical. Three are B.Tech:
+Artificial Intelligence and Data Science, Information Technology and Chemical Engineering.
 
 **Q: Which departments are NBA accredited?**
 A: ECE, EEE, and CSE hold NBA accreditation at the UG level.

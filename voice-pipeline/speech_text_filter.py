@@ -53,18 +53,6 @@ PRONUNCIATIONS: dict[str, str] = {
     # Indus pronunciation entry: Thalambur -> தாழம்பூர். In an English sentence the voice
     # needs Latin letters, so this is a respelling (not yet judged by ear).
     "Thalambur": "Thaazhampoor",
-    # The college's name: stress on the first syllable, short "a" as in "up" (Prakash picked
-    # option H of 10 by ear, 2026-10-22; the voice said "Ag-NEE"). Cartesia reads <<...>> as IPA.
-    "Agni": "<<ˈ|ʌ|g|n|i>>",
-    "AGNI": "<<ˈ|ʌ|g|n|i>>",
-    # Words built on the name, picked by ear on 2026-10-22: the students (option C) and the
-    # event names split as "Agni ..." with the same Agni (option B; the capitals of
-    # AGNIHACKATHON were otherwise at risk of being spelled out).
-    "Agnians": "<<ˈ|ʌ|g|n|i|ə|n|z>>",
-    "Agnian": "<<ˈ|ʌ|g|n|i|ə|n>>",
-    "Agnifest": "<<ˈ|ʌ|g|n|i>> Fest",
-    "Agniverse": "<<ˈ|ʌ|g|n|i>> Verse",
-    "AGNIHACKATHON": "<<ˈ|ʌ|g|n|i>> Hackathon",
 }
 
 # Words that need a different spelling in a Tamil sentence than in an English one, picked by ear on
@@ -72,9 +60,31 @@ PRONUNCIATIONS: dict[str, str] = {
 # English ("Ugnishwar"), so English uses an open "a" as in "father" (round 2, option 1), and
 # "Garuda" was right in Tamil as written but wrong in English. A sentence with Tamil letters in it
 # counts as Tamil (the filter sees text, not the call's language).
+# The college's name and the words built on it (stress on the first syllable). The "u as in up" vowel picked
+# by ear on 2026-10-22 came out as "Ugni" in English on a real call (website voice, 2026-10-27, "Agni is an
+# autonomous college..."), so on 2026-12-15 Prakash chose the soft "a" (as in "about") by ear, for both
+# languages. Tamil-script "அக்னி" is left as written.
 BY_LANGUAGE: dict[str, dict[str, str]] = {
-    "ta": {"Agnishwar": "<<ˈ|ʌ|g|n|i|ʃ|w|ə|r>>"},
-    "en": {"Agnishwar": "<<ˈ|a|g|n|i|ʃ|w|ə|r>>", "Garuda": "<<ˈ|g|a|r|u|d|ɑː>>"},
+    "ta": {
+        "Agnishwar": "<<ˈ|ʌ|g|n|i|ʃ|w|ə|r>>",
+        "Agni": "<<ˈ|ə|g|n|i>>",
+        "AGNI": "<<ˈ|ə|g|n|i>>",
+        "Agnians": "<<ˈ|ə|g|n|i|ə|n|z>>",
+        "Agnian": "<<ˈ|ə|g|n|i|ə|n>>",
+        "Agnifest": "<<ˈ|ə|g|n|i>> Fest",
+        "Agniverse": "<<ˈ|ə|g|n|i>> Verse",
+        "AGNIHACKATHON": "<<ˈ|ə|g|n|i>> Hackathon",
+    },
+    "en": {
+        "Agnishwar": "<<ˈ|a|g|n|i|ʃ|w|ə|r>>", "Garuda": "<<ˈ|g|a|r|u|d|ɑː>>",
+        "Agni": "<<ˈ|ə|g|n|i>>",
+        "AGNI": "<<ˈ|ə|g|n|i>>",
+        "Agnians": "<<ˈ|ə|g|n|i|ə|n|z>>",
+        "Agnian": "<<ˈ|ə|g|n|i|ə|n>>",
+        "Agnifest": "<<ˈ|ə|g|n|i>> Fest",
+        "Agniverse": "<<ˈ|ə|g|n|i>> Verse",
+        "AGNIHACKATHON": "<<ˈ|ə|g|n|i>> Hackathon",
+    },
 }
 _TAMIL_LETTERS = re.compile(r"[\u0B80-\u0BFF]")
 _BY_LANGUAGE_RE = {
@@ -92,6 +102,10 @@ _PRONUNCIATION_RE = re.compile(
 # 2026-10-21: "doesn't tell IAT-1 clearly"). Spoken in full, as he chose.
 _EXAM_NUMBERED = re.compile(r"(?<![\w.])I\.?\s?A\.?\s?T(?:EST|est)?\s*[-–]?\s*(\d+)\b")
 _EXAM_BARE = re.compile(r"(?<![\w.])IAT(?![\w-])")
+# NAAC grades. "A+" went to the voice with the plus sign, and on real calls the college was heard
+# as "NAAC A" (2026-10-27: the principal noticed). Spoken in words: "A plus", "A double plus".
+# Only A and B: "C++" is the programming language and is said "C plus plus".
+_NAAC_GRADE = re.compile(r"(?<![\w+])([AB])(\+\+|\+)(?![\w+])")
 _MARKDOWN = re.compile(r"[*#`~]+|^\s*[-•]\s+", re.MULTILINE)
 _URL_SCHEME = re.compile(r"https?://(?:www\.)?")
 
@@ -196,6 +210,7 @@ def speech_text(text: str) -> str:
     text = _BY_LANGUAGE_RE[lang].sub(lambda m: BY_LANGUAGE[lang][m.group(1)], text)
     if ended_with_period and not text.rstrip().endswith("."):
         text = text.rstrip() + "."  # "...and M.E." ends the sentence: the entry for "M.E." swallowed its dot
+    text = _NAAC_GRADE.sub(lambda m: f"{m.group(1)} {'double plus' if m.group(2) == '++' else 'plus'}", text)
     text = _EXAM_NUMBERED.sub(r"Internal Assessment Test \1", text)
     text = _EXAM_BARE.sub("Internal Assessment Test", text)
     text = _NUMBER_RE.sub(_numbers, text)
