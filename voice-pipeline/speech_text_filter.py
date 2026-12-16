@@ -198,6 +198,16 @@ _KM = re.compile(r"(?<=\d)\s?(?:km|Km|KM)(?![A-Za-z])")
 _CLOCK = re.compile(r"(?<![\d:.,])(\d{1,2}):([0-5]\d)(?:\s?([AaPp])\.?[Mm])?(?![\d:])")
 
 
+# Pin codes (six digits, like 600130) are said digit by digit. Left as digits, the Tamil voice read
+# the pin code as "six hundred ..." (Prakash, 2026-12-16, Tanglish call). Phone numbers and other
+# digit strings are left as they were.
+_DIGIT_STRING = re.compile(r"(?<![\w.,/-])[1-9]\d{5}(?![\w/-]|[.,]\d)")
+
+
+def _digit_by_digit(match: re.Match) -> str:
+    return " ".join(_ONES[int(d)] for d in match.group(0))
+
+
 def _clock(match: re.Match) -> str:
     hour, minute, half = int(match.group(1)), int(match.group(2)), match.group(3)
     if hour > 23 or (half and not 1 <= hour <= 12):
@@ -235,5 +245,6 @@ def speech_text(text: str) -> str:
     text = _NAAC_GRADE.sub(lambda m: f"{m.group(1)} {'double plus' if m.group(2) == '++' else 'plus'}", text)
     text = _EXAM_NUMBERED.sub(r"Internal Assessment Test \1", text)
     text = _EXAM_BARE.sub("Internal Assessment Test", text)
+    text = _DIGIT_STRING.sub(_digit_by_digit, text)
     text = _NUMBER_RE.sub(_numbers, text)
     return re.sub(r"[ \t]{2,}", " ", text)

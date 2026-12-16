@@ -123,3 +123,10 @@ def test_clock_times_are_said_as_hours_and_minutes():
     assert _say("Office opens at 8:05 am.") == "Office opens at eight oh five AM."
     assert _say("Closes at 11:45 p.m.") == "Closes at eleven forty-five PM."
     assert _say("Bus leaves at 15:30.") == "Bus leaves at fifteen thirty."
+
+
+def test_pin_codes_are_said_digit_by_digit():
+    # Tanglish call 2026-12-16: the Tamil voice read 600130 as "six hundred ...".
+    assert say("Chennai 600130.") == "Chennai six zero zero one three zero."
+    assert say("இது OMR-ல 600130 address-ல இருக்கு.") == "இது OMR-ல six zero zero one three zero address-ல இருக்கு."
+    assert say("call 044-67409444 or 94450 24081") == "call 044-67409444 or 94450 24081"

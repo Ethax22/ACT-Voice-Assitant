@@ -2,9 +2,9 @@
 
 Agni College of Technology is a NAAC A+ accredited, autonomous engineering
 institution on Old Mahabalipuram Road (OMR), Thalambur, Chennai 600130,
-Tamil Nadu (about 20 km from Adyar, on the IT Highway). Affiliated to Anna
-University, approved by AICTE, ISO 9001:2015 certified. It holds 2(f), 12(B)
-and autonomous status.
+Tamil Nadu (about 20 km from Adyar, on the IT Highway). The college is
+affiliated with Anna University, approved by AICTE and ISO 9001:2015
+certified. It holds 2(f), 12(B) and autonomous status.
 
 - **Founded:** 2001, by Sri Balaji Charitable and Educational Trust
 - **Managed by:** the Agni family / Agni Group, a first-generation
