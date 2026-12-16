@@ -189,6 +189,25 @@ def _numbers(match: re.Match) -> str:
     return out + (" percent" if percent else "")
 
 
+# Money, distances and clock times, ported from the hotel demo bot's fixes (Prakash, 2026-12-15/16):
+# the voice read "Rs 3,300" as "ours 3,300", so amounts are said as the bare number ("₹45 LPA" is
+# "forty-five LPA", "Rs. 85,000" is "eighty-five thousand"); "km" is said "kilometer"; and a clock
+# time "4:30 PM" is said "four thirty PM", not "four:thirty PM".
+_CURRENCY = re.compile(r"(?:₹|(?<![\w.])(?:Rs\.?|INR)) ?(?=\d)")
+_KM = re.compile(r"(?<=\d)\s?(?:km|Km|KM)(?![A-Za-z])")
+_CLOCK = re.compile(r"(?<![\d:.,])(\d{1,2}):([0-5]\d)(?:\s?([AaPp])\.?[Mm])?(?![\d:])")
+
+
+def _clock(match: re.Match) -> str:
+    hour, minute, half = int(match.group(1)), int(match.group(2)), match.group(3)
+    if hour > 23 or (half and not 1 <= hour <= 12):
+        return match.group(0)
+    words = _ONES[hour] if hour < 20 else _below_100(hour)
+    if minute:
+        words += (" oh " + _ONES[minute]) if minute < 10 else " " + _below_100(minute)
+    return words + (f" {half.upper()}M" if half else "")
+
+
 async def to_speech(text: str, aggregation_type=None) -> str:
     """Pipecat TTS `text_transforms` callable. Registered as a transform, not
     a `text_filters` entry, on purpose: a filter's output also becomes the
@@ -204,6 +223,9 @@ def speech_text(text: str) -> str:
     on it, so a pronunciation change re-records the greetings)."""
     text = _MARKDOWN.sub(" ", text)
     text = _URL_SCHEME.sub("", text)
+    text = _CURRENCY.sub("", text)
+    text = _KM.sub(" kilometer", text)
+    text = _CLOCK.sub(_clock, text)
     ended_with_period = text.rstrip().endswith(".")
     text = _PRONUNCIATION_RE.sub(lambda m: PRONUNCIATIONS[m.group(1)], text)
     lang = "ta" if _TAMIL_LETTERS.search(text) else "en"

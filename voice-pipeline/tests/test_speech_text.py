@@ -94,3 +94,32 @@ def test_anna_university_is_left_as_written():
     # The soft-a spelling made it "Unna University" (Prakash, 2026-12-15); the voice says the plain word right in Tamil.
     assert say("Agni is affiliated with Anna University.") == "<<ˈ|ə|g|n|i>> is affiliated with Anna University."
     assert say("Anna University-ல படிக்கலாம்") == "Anna University-ல படிக்கலாம்"
+
+
+def _say(text):
+    return asyncio.run(to_speech(text))
+
+
+def test_amounts_are_said_as_the_bare_number_without_rs():
+    # Hotel demo fix (2026-12-15): "Rs 3,300" was heard as "ours 3,300".
+    assert _say("Fees are Rs 85,000 a year.") == "Fees are eighty-five thousand a year."
+    assert _say("Hostel is Rs.60,000.") == "Hostel is sixty thousand."
+    assert _say("Highest package ₹45 LPA, average INR 4.5 LPA") == (
+        "Highest package forty-five LPA, average four point five LPA")
+
+
+def test_rs_and_inr_are_left_alone_when_no_amount_follows():
+    assert _say("Rs is short for rupees; INR too.") == "Rs is short for rupees; INR too."
+
+
+def test_km_is_said_kilometer():
+    assert _say("The campus is 12 km from Salem.") == "The campus is twelve kilometer from Salem."
+    assert _say("2.5km away") == "two point five kilometer away"
+    assert _say("kmeans and 5 kmph stay") == "kmeans and five kmph stay"
+
+
+def test_clock_times_are_said_as_hours_and_minutes():
+    assert _say("Classes run 9:00 AM to 4:30 PM.") == "Classes run nine AM to four thirty PM."
+    assert _say("Office opens at 8:05 am.") == "Office opens at eight oh five AM."
+    assert _say("Closes at 11:45 p.m.") == "Closes at eleven forty-five PM."
+    assert _say("Bus leaves at 15:30.") == "Bus leaves at fifteen thirty."
