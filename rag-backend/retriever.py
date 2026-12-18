@@ -38,7 +38,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 import tiktoken
-from openai import AsyncAzureOpenAI
+from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from data_loader import load_all_data
 
@@ -73,24 +73,56 @@ def _chunk_text(text: str) -> list[str]:
     return chunks
 
 
+SARVAM_EMBEDDING_URL = "https://api.sarvam.ai/v2"
+SARVAM_EMBEDDING_MODEL = "embeddinggemma-2"
+
+
+def _embedding_provider() -> str:
+    """EMBEDDING_PROVIDER = azure (default) or sarvam. Switching needs a restart; each provider
+    keeps its own vector cache file, so switching back does not re-embed anything."""
+    provider = os.environ.get("EMBEDDING_PROVIDER", "azure").strip().lower()
+    if provider not in ("azure", "sarvam"):
+        raise RuntimeError(f"EMBEDDING_PROVIDER must be 'azure' or 'sarvam', not {provider!r}")
+    return provider
+
+
 class Retriever:
     def __init__(self):
-        self._client = AsyncAzureOpenAI(
-            api_key=os.environ["AZURE_OPENAI_API_KEY"],
-            azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-            api_version=os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21"),
-            # httpx drops an idle connection after 5 s by default, and voice
-            # turns are usually further apart than that, so most queries paid
-            # for a fresh TLS handshake (measured 2026-10-07: ~290-410 ms on a
-            # warm connection vs 460-785 ms after 8 s idle).
-            http_client=httpx.AsyncClient(
-                limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=300),
-                timeout=httpx.Timeout(60.0, connect=10.0),
-            ),
+        self._provider = _embedding_provider()
+        # httpx drops an idle connection after 5 s by default, and voice
+        # turns are usually further apart than that, so most queries paid
+        # for a fresh TLS handshake (measured 2026-10-07: ~290-410 ms on a
+        # warm connection vs 460-785 ms after 8 s idle).
+        http_client = httpx.AsyncClient(
+            limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=300),
+            timeout=httpx.Timeout(60.0, connect=10.0),
         )
-        self._embedding_deployment = os.environ.get(
-            "AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "text-embedding-3-small"
-        )
+        if self._provider == "sarvam":
+            # Sarvam Token Factory, OpenAI-compatible. Compared with Azure on 40 test questions
+            # (2026-12-18): found the right fact in 40 vs 35, and a query took ~0.05 s vs ~0.29 s.
+            # Its servers time out on big batches, hence the small batch size in _embed_batched.
+            self._client = AsyncOpenAI(
+                api_key=os.environ["SARVAM_API_KEY"],
+                base_url=SARVAM_EMBEDDING_URL,
+                http_client=http_client,
+            )
+            self._embedding_deployment = SARVAM_EMBEDDING_MODEL
+            self._embed_extra = {"encoding_format": "float"}  # Sarvam answers plain lists, not base64
+            self._batch_size = 16
+            self._cache_file = EMBEDDING_CACHE_FILE.with_name(".embedding_cache_sarvam.npz")
+        else:
+            self._client = AsyncAzureOpenAI(
+                api_key=os.environ["AZURE_OPENAI_API_KEY"],
+                azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
+                api_version=os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21"),
+                http_client=http_client,
+            )
+            self._embedding_deployment = os.environ.get(
+                "AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "text-embedding-3-small"
+            )
+            self._embed_extra = {}
+            self._batch_size = 96
+            self._cache_file = EMBEDDING_CACHE_FILE
         self._chunks: list[str] = []
         self._embeddings: np.ndarray | None = None
         self._is_website: np.ndarray = np.zeros(0, dtype=bool)
@@ -102,6 +134,7 @@ class Retriever:
         response = await self._client.embeddings.create(
             model=self._embedding_deployment,
             input=texts,
+            **self._embed_extra,
         )
         vectors = np.array([item.embedding for item in response.data], dtype=np.float32)
         norms = np.linalg.norm(vectors, axis=1, keepdims=True)
@@ -147,7 +180,7 @@ class Retriever:
         ]
         cached: dict[str, np.ndarray] = {}
         try:
-            with np.load(EMBEDDING_CACHE_FILE) as f:
+            with np.load(self._cache_file) as f:
                 cached = dict(zip(f["keys"].tolist(), f["vectors"]))
         except FileNotFoundError:
             pass
@@ -161,12 +194,13 @@ class Retriever:
         vectors = np.vstack([cached[k] for k in keys])
         if missing or len(cached) != len(set(keys)):  # new vectors, or stale ones to drop
             # ".npz" suffix required: np.savez appends it to any other name.
-            tmp = EMBEDDING_CACHE_FILE.with_name(EMBEDDING_CACHE_FILE.stem + ".tmp.npz")
+            tmp = self._cache_file.with_name(self._cache_file.stem + ".tmp.npz")
             np.savez(tmp, keys=np.array(keys), vectors=vectors)
-            os.replace(tmp, EMBEDDING_CACHE_FILE)
+            os.replace(tmp, self._cache_file)
         return vectors
 
-    async def _embed_batched(self, texts: list[str], batch: int = 96) -> np.ndarray:
+    async def _embed_batched(self, texts: list[str], batch: int | None = None) -> np.ndarray:
+        batch = batch or self._batch_size
         parts = [await self._embed(texts[i : i + batch]) for i in range(0, len(texts), batch)]
         return np.vstack(parts)
 
