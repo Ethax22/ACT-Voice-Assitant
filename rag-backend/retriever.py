@@ -78,9 +78,9 @@ SARVAM_EMBEDDING_MODEL = "embeddinggemma-2"
 
 
 def _embedding_provider() -> str:
-    """EMBEDDING_PROVIDER = azure (default) or sarvam. Switching needs a restart; each provider
+    """EMBEDDING_PROVIDER = sarvam (default since 2026-12-18) or azure (the fallback). Switching needs a restart; each provider
     keeps its own vector cache file, so switching back does not re-embed anything."""
-    provider = os.environ.get("EMBEDDING_PROVIDER", "azure").strip().lower()
+    provider = os.environ.get("EMBEDDING_PROVIDER", "sarvam").strip().lower()
     if provider not in ("azure", "sarvam"):
         raise RuntimeError(f"EMBEDDING_PROVIDER must be 'azure' or 'sarvam', not {provider!r}")
     return provider
@@ -98,8 +98,9 @@ class Retriever:
             timeout=httpx.Timeout(60.0, connect=10.0),
         )
         if self._provider == "sarvam":
-            # Sarvam Token Factory, OpenAI-compatible. Compared with Azure on 40 test questions
-            # (2026-12-18): found the right fact in 40 vs 35, and a query took ~0.05 s vs ~0.29 s.
+            # Sarvam Token Factory, OpenAI-compatible. Compared with Azure on 2026-12-18: 40 vs 35 of 40 test
+            # questions, and answer in the top 3 website chunks for 53% vs 37% of 129 harder questions
+            # (Tamil 34% vs 0%); a query took ~0.05 s vs ~0.29 s.
             # Its servers time out on big batches, hence the small batch size in _embed_batched.
             self._client = AsyncOpenAI(
                 api_key=os.environ["SARVAM_API_KEY"],

@@ -186,7 +186,7 @@ still voiced by Sarvam TTS; that is test tooling, not the bot), `make_cartesia_s
 
 ## 5. Configuration
 
-`rag-backend/.env`: optional `EMBEDDING_PROVIDER` (`azure` default, or `sarvam` since 2026-12-18; the
+`rag-backend/.env`: optional `EMBEDDING_PROVIDER` (`sarvam` default since 2026-12-18, or `azure` as fallback; the
 Azure settings below are only needed while it is `azure`), `SARVAM_API_KEY`, `RAG_BACKEND_AUTH_KEY`, `AZURE_OPENAI_API_KEY`,
 `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_VERSION`, `AZURE_OPENAI_EMBEDDING_DEPLOYMENT`,
 `WIDGET_ALLOWED_ORIGINS`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `LEADS_SHEET_ID`, optional
