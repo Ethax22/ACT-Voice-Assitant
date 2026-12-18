@@ -347,6 +347,31 @@ def _detect_language(messages: list[dict]) -> str:
 _PHONE_RUN = re.compile(r"(?<![\d])(?:\d[\s\-]?){8,}\d(?![\d])")
 FORCE_CAPTURE_LEAD = {"type": "function", "function": {"name": "capture_lead"}}
 
+_DIGIT_RUN = re.compile(r"\d(?:[\s\-]?\d)*")
+
+
+def _split_phone(messages: list[dict]) -> str | None:
+    """A valid mobile number the visitor said in two parts, in their last two messages ("seven three
+    five eight zero", then "triple one nine zero"). Seen on a real call 2026-12-16: neither half is a
+    number on its own, so nothing was saved while the bot said the details were noted. Only when the
+    earlier part is about a phone number (the words, or the bot asked for one just before it)."""
+    users = [(i, m.get("content")) for i, m in enumerate(messages)
+             if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    if len(users) < 2:
+        return None
+    (prev_at, prev), (_, latest) = users[-2], users[-1]
+    prev_runs = _DIGIT_RUN.findall(normalize_spoken_numbers(prev))
+    latest_runs = _DIGIT_RUN.findall(normalize_spoken_numbers(latest))
+    if not prev_runs or not latest_runs:
+        return None
+    head, tail = re.sub(r"\D", "", prev_runs[-1]), re.sub(r"\D", "", latest_runs[0])
+    if not (3 <= len(head) <= 9 and 1 <= len(tail) <= 9):
+        return None
+    before = next((m.get("content") or "" for m in reversed(messages[:prev_at]) if m.get("role") == "assistant"), "")
+    if not (_PHONE_WORDS.search(prev) or (isinstance(before, str) and _PHONE_WORDS.search(before))):
+        return None
+    return normalize_indian_mobile(head + tail)
+
 
 RECORDS_ROLES = ("student", "parent", "faculty")
 _ASKED_FOR_RECORD_DETAIL = re.compile(r"register number|date of birth|\bdob\b", re.I)
@@ -400,8 +425,11 @@ def _should_force_lead_capture(
             return not lead_already_captured(session_id, phone)
     match = _PHONE_RUN.search(normalize_spoken_numbers(latest))
     if not match:
-        return False
-    phone = normalize_indian_mobile(match.group(0))
+        phone = _split_phone(messages)  # said in two parts
+        if not phone:
+            return False
+    else:
+        phone = normalize_indian_mobile(match.group(0))
     if not phone:
         # Wrong number of digits (usually misheard): nothing to save. The reply asks again
         # (_invalid_lead_number); forcing the tool here let the model "fix" the number itself.
@@ -467,6 +495,35 @@ def _should_ask_for_lead(messages: list[dict], session_id: str | None, caller_ro
                    and _ASKED_FOR_DETAILS.search(m["content"]) for m in messages)
 
 
+# Ask for the visitor's details early (Prakash, 2026-12-18: "collect the leads in the start itself"):
+# once, after the answer to their first real question on the website bot, not only after they show
+# interest. Skipped for greetings, questions about marks and attendance (those want a register
+# number, not a lead), and anyone who already gave a number or was already asked.
+_RECORDS_INTENT = re.compile(
+    r"\bmarks?\b|attendance|\bresults?\b|\bcgpa\b|\bgpa\b|\barrears?\b|register|"
+    r"மார்க்|அட்டெண்டன்ஸ்|ரிசல்ட்|ரெஜிஸ்டர்", re.I)
+EARLY_LEAD_ASK_FINAL = (
+    " This is one of the visitor's first questions and they have not been asked for their details yet: "
+    "answer it, then end this reply with one short friendly sentence asking for their name and phone "
+    "number so the admissions team can follow up with more information. Ask nothing else in this reply."
+)
+
+
+def _should_ask_early(messages: list[dict], session_id: str | None, caller_role: str | None) -> bool:
+    if caller_role in RECORDS_ROLES or caller_role == "lead":
+        return False
+    users = [m.get("content") for m in messages if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    if not users or len(users) > 2:
+        return False  # only the first two visitor messages
+    latest = users[-1]
+    if len(latest.split()) < 3 or _NO_INTEREST.search(latest) or _RECORDS_INTENT.search(latest):
+        return False
+    if _in_records_talk(messages) or _PHONE_RUN.search(normalize_spoken_numbers(latest)):
+        return False
+    return not any(m.get("role") == "assistant" and isinstance(m.get("content"), str)
+                   and _ASKED_FOR_DETAILS.search(m["content"]) for m in messages)
+
+
 def _invalid_number_final(digits: str) -> str:
     return (
         f" The visitor just gave a phone number, but it has {len(digits)} digits instead of 10, so it was "
@@ -515,7 +572,7 @@ def _phone_needs_readback(messages: list[dict], session_id: str | None, caller_r
         return False
     latest = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "user"), "")
     match = _PHONE_RUN.search(normalize_spoken_numbers(latest))
-    phone = normalize_indian_mobile(match.group(0)) if match else None
+    phone = normalize_indian_mobile(match.group(0)) if match else _split_phone(messages)
     return bool(phone) and not lead_already_captured(session_id, phone)
 
 
@@ -767,6 +824,9 @@ def _lead_phone(messages: list[dict], model_phone: str) -> str | None:
     match = _PHONE_RUN.search(normalize_spoken_numbers(latest))
     if match:
         return normalize_indian_mobile(match.group(0))
+    split = _split_phone(messages)
+    if split:
+        return split
     model = normalize_indian_mobile(model_phone or "")
     if model:
         return model
@@ -1475,6 +1535,8 @@ async def _build_full_messages(
             + (_invalid_number_final(_invalid_lead_number(messages, (caller or {}).get("role")))
                if _invalid_lead_number(messages, (caller or {}).get("role")) else "")
             + (LEAD_ASK_FINAL if kind != "closing" and _should_ask_for_lead(
+                messages, session_id, (caller or {}).get("role"))
+               else EARLY_LEAD_ASK_FINAL if kind not in ("closing", "ack") and not phone and _should_ask_early(
                 messages, session_id, (caller or {}).get("role")) else "")
             + (DO_NOT_CALL_FINAL if phone and (caller or {}).get("role") == "lead" and user_turns
                and _DO_NOT_CALL.search(user_turns[-1]) and not _wants_person(user_turns[-1])
